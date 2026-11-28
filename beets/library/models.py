@@ -32,7 +32,14 @@ from .fields import TYPE_BY_FIELD
 from .queries import parse_query_string
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator, KeysView, Mapping
+    from collections.abc import (
+        Callable,
+        Collection,
+        Iterable,
+        Iterator,
+        KeysView,
+        Mapping,
+    )
 
     from beets.dbcore import Results, types
     from beets.dbcore.query import FieldQuery, FieldQueryType
@@ -952,6 +959,8 @@ class Item(LibModel):
         path: bytes | None = None,
         tags: Mapping[str, Any] | None = None,
         id3v23: bool | None = None,
+        *,
+        fields: Collection[str] | None = None,
     ) -> None:
         """Write the item's metadata to a media file.
 
@@ -966,6 +975,11 @@ class Item(LibModel):
 
         `id3v23` will override the global `id3v23` config option if it is
         set to something other than `None`.
+
+        `fields`, if given, restricts which of the item's own media
+        fields are written: only keys in `fields` are kept. Values passed
+        through `tags` are always written, whether or not they appear in
+        `fields`. With `None` (the default), all media fields are written.
 
         Can raise either a `ReadError` or a `WriteError`.
         """
@@ -982,6 +996,8 @@ class Item(LibModel):
         item_tags = {
             k: v for k, v in item_tags.items() if k in self._media_fields
         }  # Only write media fields.
+        if fields is not None:
+            item_tags = {k: v for k, v in item_tags.items() if k in fields}
         if tags is not None:
             item_tags.update(tags)
         plugins.send("write", item=self, path=path, tags=item_tags)
@@ -1009,21 +1025,30 @@ class Item(LibModel):
         path: bytes | None = None,
         tags: Mapping[str, Any] | None = None,
         id3v23: bool | None = None,
+        *,
+        fields: Collection[str] | None = None,
     ) -> bool:
         """Call `write()` but catch and log `FileOperationError`
         exceptions.
 
+        `fields` is passed to `write()` unchanged; see there.
+
         Return `False` an exception was caught and `True` otherwise.
         """
         try:
-            self.write(path=path, tags=tags, id3v23=id3v23)
+            self.write(path=path, tags=tags, id3v23=id3v23, fields=fields)
             return True
         except FileOperationError as exc:
             log.error("{}", exc)
             return False
 
     def try_sync(
-        self, write: bool, move: bool, with_album: bool = True
+        self,
+        write: bool,
+        move: bool,
+        with_album: bool = True,
+        *,
+        fields: Collection[str] | None = None,
     ) -> None:
         """Synchronize the item with the database and, possibly, update its
         tags on disk and its path (by moving the file).
@@ -1033,11 +1058,15 @@ class Item(LibModel):
         latter case, files are *only* moved when they are inside their
         library's directory (if any).
 
+        `fields` restricts which tags are written when `write` is true; it
+        is passed to :meth:`write` unchanged. The database is always
+        stored in full, whatever `fields` is.
+
         Similar to calling :meth:`write`, :meth:`move`, and :meth:`store`
         (conditionally).
         """
         if write:
-            self.try_write()
+            self.try_write(fields=fields)
         if move:
             # Check whether this file is inside the library directory.
             if self._db and self._db.directory in util.ancestry(self.path):
