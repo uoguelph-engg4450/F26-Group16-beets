@@ -18,6 +18,7 @@ import beets.dbcore.query
 import beets.library
 from beets import config, plugins, util
 from beets.library import Album
+from beets.library.models import filter_protected, protected_fields
 from beets.test import _common
 from beets.test._common import item
 from beets.test.helper import TestHelper
@@ -1411,3 +1412,57 @@ class TestParseQuery:
     def test_parse_bytes(self):
         with pytest.raises(AssertionError):
             beets.library.parse_query_string(b"query", None)
+
+
+class TestProtectedFields(TestHelper):
+    """Tests for `protected_fields` and `filter_protected`."""
+
+    def test_default_config_is_empty(self, caplog: pytest.LogCaptureFixture):
+        with caplog.at_level("WARNING", logger="beets"):
+            assert protected_fields() == frozenset()
+        assert caplog.text == ""
+
+    def test_empty_list(self, caplog: pytest.LogCaptureFixture):
+        self.config["write"]["exclude_fields"] = []
+        with caplog.at_level("WARNING", logger="beets"):
+            assert protected_fields() == frozenset()
+        assert caplog.text == ""
+
+    def test_missing_option(self, caplog: pytest.LogCaptureFixture):
+        self.config.clear()
+        with caplog.at_level("WARNING", logger="beets"):
+            assert protected_fields() == frozenset()
+        assert caplog.text == ""
+
+    def test_valid_field_is_protected(self):
+        self.config["write"]["exclude_fields"] = ["genres"]
+        assert protected_fields() == frozenset({"genres"})
+        assert filter_protected({"title", "genres"}) == {"title"}
+
+    def test_unknown_field_warns_and_is_ignored(
+        self, caplog: pytest.LogCaptureFixture
+    ):
+        self.config["write"]["exclude_fields"] = ["genre", "genres"]
+        with caplog.at_level("WARNING", logger="beets"):
+            assert protected_fields() == frozenset({"genres"})
+        assert "write.exclude_fields: unknown field 'genre'" in caplog.text
+
+    @pytest.mark.parametrize("name", ["length", "added"])
+    def test_non_tag_field_warns_and_is_ignored(
+        self, name, caplog: pytest.LogCaptureFixture
+    ):
+        self.config["write"]["exclude_fields"] = [name, "genres"]
+        with caplog.at_level("WARNING", logger="beets"):
+            assert protected_fields() == frozenset({"genres"})
+        assert f"field '{name}' is not stored in music files" in caplog.text
+
+    def test_allow_keeps_protected_field(self):
+        self.config["write"]["exclude_fields"] = ["genres", "lyrics"]
+        assert filter_protected(
+            {"title", "genres", "lyrics"}, allow=["genres"]
+        ) == {"title", "genres"}
+
+    def test_no_protected_fields_returns_input_unchanged(self):
+        self.config["write"]["exclude_fields"] = []
+        names = {"title", "artist", "genres"}
+        assert filter_protected(names) == names
