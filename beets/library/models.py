@@ -1329,6 +1329,61 @@ class Item(LibModel):
         return normpath(os.path.join(basedir, lib_path_bytes))
 
 
+def protected_fields() -> frozenset[str]:
+    """Return the item fields that must never be written to music files.
+
+    The names come from the `write.exclude_fields` config option. A name
+    that is not an item field, or that is an item field not stored as a
+    tag in music files (see `Item._media_tag_fields`), is ignored with a
+    warning. A missing or empty option gives an empty set.
+    """
+    section = beets.config["write"]
+    if not section.exists():
+        return frozenset()
+    if not isinstance(section.get(), dict):
+        # For example `write: yes` at the top level, which is easy to
+        # confuse with `import.write`.
+        log.warning(
+            "write: expected a section with exclude_fields, got {!r};"
+            " ignoring it (did you mean import.write?)",
+            section.get(),
+        )
+        return frozenset()
+
+    view = section["exclude_fields"]
+    if not view.exists() or view.get() is None:
+        return frozenset()
+
+    # Built at call time, so that tag fields added by plugins with
+    # `BeetsPlugin.add_media_field` are included.
+    tag_fields = set(MediaFile.fields()) & Item._media_fields
+
+    protected = set()
+    for name in view.as_str_seq():
+        if name in tag_fields:
+            protected.add(name)
+        elif name in Item._fields:
+            log.warning(
+                "write.exclude_fields: field '{}' is not stored in music files",
+                name,
+            )
+        else:
+            log.warning("write.exclude_fields: unknown field '{}'", name)
+    return frozenset(protected)
+
+
+def filter_protected(
+    names: Iterable[str], allow: Iterable[str] = ()
+) -> set[str]:
+    """Return `names` without the protected fields.
+
+    A protected field that is also in `allow` is kept, so that a field
+    the user asked for explicitly can still be written.
+    """
+    blocked = protected_fields() - set(allow)
+    return set(names) - blocked
+
+
 def _int_arg(s: str) -> int:
     """Convert a string argument to an integer for use in a template
     function.

@@ -105,6 +105,9 @@ original_date: no
 artist_credit: no
 id3v23: no
 va_name: "Various Artists"
+write:
+    # Item fields that are never written to music files (see #3720).
+    exclude_fields: []
 paths:
     default: $albumartist/$album%aunique{}/$track $title
     singleton: Non-Album/$artist/$title
