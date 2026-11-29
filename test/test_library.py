@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import mediafile
 import pytest
 from mediafile import MediaFile, UnreadableFileError
 
@@ -19,6 +20,7 @@ import beets.library
 from beets import config, plugins, util
 from beets.library import Album
 from beets.library.models import filter_protected, protected_fields
+from beets.plugins import BeetsPlugin
 from beets.test import _common
 from beets.test._common import item
 from beets.test.helper import TestHelper
@@ -1501,6 +1503,15 @@ class TestProtectedFields(TestHelper):
             assert protected_fields() == frozenset()
         assert caplog.text == ""
 
+    @pytest.mark.parametrize("value", [True, "yes"])
+    def test_write_not_a_section_warns_and_is_ignored(
+        self, value, caplog: pytest.LogCaptureFixture
+    ):
+        self.config["write"] = value
+        with caplog.at_level("WARNING", logger="beets"):
+            assert protected_fields() == frozenset()
+        assert "write: expected a section with exclude_fields" in caplog.text
+
     def test_valid_field_is_protected(self):
         self.config["write"]["exclude_fields"] = ["genres"]
         assert protected_fields() == frozenset({"genres"})
@@ -1522,6 +1533,23 @@ class TestProtectedFields(TestHelper):
         with caplog.at_level("WARNING", logger="beets"):
             assert protected_fields() == frozenset({"genres"})
         assert f"field '{name}' is not stored in music files" in caplog.text
+
+    def test_plugin_media_field_is_protected(
+        self, caplog: pytest.LogCaptureFixture
+    ):
+        field = mediafile.MediaField(
+            mediafile.MP3DescStorageStyle("customtag"),
+            mediafile.StorageStyle("customtag"),
+        )
+        BeetsPlugin().add_media_field("customtag", field)
+        try:
+            self.config["write"]["exclude_fields"] = ["customtag"]
+            with caplog.at_level("WARNING", logger="beets"):
+                assert protected_fields() == frozenset({"customtag"})
+            assert caplog.text == ""
+        finally:
+            delattr(mediafile.MediaFile, "customtag")
+            beets.library.Item._media_fields.remove("customtag")
 
     def test_allow_keeps_protected_field(self):
         self.config["write"]["exclude_fields"] = ["genres", "lyrics"]
