@@ -60,6 +60,16 @@ class TestResolveWriteFields(TestHelper):
             assert resolve_write_fields(["title"], ["length"]) == {"title"}
         assert "field 'length' is not stored in music files" in caplog.text
 
+    def test_plugin_field_is_accepted(self, monkeypatch):
+        names = [*MediaFile.fields(), "customtag"]
+        monkeypatch.setattr(
+            MediaFile, "fields", classmethod(lambda cls: iter(names))
+        )
+        monkeypatch.setattr(
+            Item, "_media_fields", Item._media_fields | {"customtag"}
+        )
+        assert resolve_write_fields(["customtag"], None) == {"customtag"}
+
 
 class TestWriteCommandFields(TestHelper):
     def _synced_item(self):
@@ -100,10 +110,6 @@ class TestWriteCommandFields(TestHelper):
             2020,
         )
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="protection in Item.write is wired by Hadi (KAN-54 follow-up)",
-    )
     def test_protected_field_not_written_by_default(self):
         self.config["write"]["exclude_fields"] = ["year"]
         item = self._synced_item()

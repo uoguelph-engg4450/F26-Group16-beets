@@ -5,9 +5,11 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING, Protocol
 
+from mediafile import MediaFile
+
 from beets import library, logging, ui
 from beets.exceptions import UserError
-from beets.library.models import filter_protected
+from beets.library.models import filter_protected, protected_fields
 from beets.util import syspath
 
 if TYPE_CHECKING:
@@ -27,17 +29,27 @@ class WriteCLIOpts(Protocol):
     exclude_field: list[str] | None
 
 
+def _tag_fields() -> set[str]:
+    """Return the item fields that are stored as tags in music files.
+
+    Built at call time, so that fields added by plugins after import
+    are included.
+    """
+    return set(MediaFile.fields()) & library.Item._media_fields
+
+
 def _check_names(names: Sequence[str], option: str) -> list[str]:
     """Return the names in `names` that are stored in music files.
 
     An unknown name is an error. A field that is not stored in files
     (for example `length`) gets a warning and is dropped.
     """
+    tags = _tag_fields()
     valid = []
     for name in names:
-        if name not in library.Item._fields:
+        if name not in library.Item._fields and name not in tags:
             raise UserError(f"{option}: unknown field '{name}'")
-        if name not in library.Item._media_tag_fields:
+        if name not in tags:
             log.warning(
                 "{}: field '{}' is not stored in music files, ignoring",
                 option,
@@ -66,7 +78,7 @@ def resolve_write_fields(
     if selected:  # Test the original list, not `chosen_names`.
         chosen = set(chosen_names)
     else:
-        chosen = filter_protected(library.Item._media_tag_fields)
+        chosen = filter_protected(_tag_fields())
 
     chosen -= set(excluded_names)
     if not chosen:
@@ -118,16 +130,16 @@ def write_items(
             if write_fields is None:
                 item.try_sync(True, False)
             else:
-                # TODO(KAN-54 wiring): once Item.try_sync accepts
-                # `allow_protected`, also pass allow_protected=<the -F
-                # names> so that `-F genres` can write a protected field.
+                # Protection is applied here for now. Moving it into
+                # Item.write (and passing allow_protected) waits on the
+                # scope decision for KAN-54.
                 item.try_sync(True, False, fields=write_fields)
 
 
 def write_func(lib: Library, opts: WriteCLIOpts, args: list[str]) -> None:
     # Resolve first, so a bad field name fails before any file access.
     fields = resolve_write_fields(opts.field, opts.exclude_field)
-    restricted = bool(opts.field or opts.exclude_field)
+    restricted = bool(opts.field or opts.exclude_field or protected_fields())
     write_items(
         lib,
         args,
