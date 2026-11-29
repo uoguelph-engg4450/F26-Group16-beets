@@ -1308,7 +1308,20 @@ def protected_fields() -> frozenset[str]:
     tag in music files (see `Item._media_tag_fields`), is ignored with a
     warning. A missing or empty option gives an empty set.
     """
-    view = beets.config["write"]["exclude_fields"]
+    section = beets.config["write"]
+    if not section.exists():
+        return frozenset()
+    if not isinstance(section.get(), dict):
+        # For example `write: yes` at the top level, which is easy to
+        # confuse with `import.write`.
+        log.warning(
+            "write: expected a section with exclude_fields, got {!r};"
+            " ignoring it (did you mean import.write?)",
+            section.get(),
+        )
+        return frozenset()
+
+    view = section["exclude_fields"]
     if not view.exists() or view.get() is None:
         return frozenset()
 
