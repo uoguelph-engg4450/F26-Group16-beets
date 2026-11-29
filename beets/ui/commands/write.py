@@ -80,12 +80,15 @@ def write_items(
     pretend: bool,
     force: bool,
     fields: frozenset[str] | None = None,
+    write_fields: frozenset[str] | None = None,
 ) -> None:
     """Write tag information from the database to the respective files
     in the filesystem.
 
-    `fields` restricts which tag fields are shown and written. With
-    `None`, all tag fields are used.
+    `fields` is the set of tag fields shown in the preview; with `None`
+    all tag fields are shown. `write_fields` restricts what is written;
+    with `None` the files are written as before, so plugin media fields
+    (for example mbpseudo) are still written.
     """
     items = lib.items(query)
 
@@ -112,13 +115,27 @@ def write_items(
         if (changed or force) and not pretend:
             # We use `try_sync` here to keep the mtime up to date in the
             # database.
-            item.try_sync(True, False, fields=fields)
+            if write_fields is None:
+                item.try_sync(True, False)
+            else:
+                # TODO(KAN-54 wiring): once Item.try_sync accepts
+                # `allow_protected`, also pass allow_protected=<the -F
+                # names> so that `-F genres` can write a protected field.
+                item.try_sync(True, False, fields=write_fields)
 
 
 def write_func(lib: Library, opts: WriteCLIOpts, args: list[str]) -> None:
     # Resolve first, so a bad field name fails before any file access.
     fields = resolve_write_fields(opts.field, opts.exclude_field)
-    write_items(lib, args, opts.pretend, opts.force, fields)
+    restricted = bool(opts.field or opts.exclude_field)
+    write_items(
+        lib,
+        args,
+        opts.pretend,
+        opts.force,
+        fields,
+        fields if restricted else None,
+    )
 
 
 write_cmd = ui.Subcommand("write", help="write tag information to files")
