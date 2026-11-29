@@ -8,16 +8,19 @@ from beets.library import Item
 from beets.test.helper import TestHelper
 from beets.ui.commands.write import resolve_write_fields
 
-ALL = frozenset(Item._media_tag_fields)
+
+def all_tag_fields() -> frozenset[str]:
+    """The tag fields at call time, including plugin fields."""
+    return frozenset(set(MediaFile.fields()) & Item._media_fields)
 
 
 class TestResolveWriteFields(TestHelper):
     def test_no_options_selects_all_tag_fields(self):
-        assert resolve_write_fields(None, None) == ALL
+        assert resolve_write_fields(None, None) == all_tag_fields()
 
     def test_no_options_removes_protected(self):
         self.config["write"]["exclude_fields"] = ["genres"]
-        assert resolve_write_fields(None, None) == ALL - {"genres"}
+        assert resolve_write_fields(None, None) == all_tag_fields() - {"genres"}
 
     def test_selection(self):
         assert resolve_write_fields(["title", "artist"], None) == {
@@ -30,7 +33,9 @@ class TestResolveWriteFields(TestHelper):
         assert resolve_write_fields(["genres"], None) == {"genres"}
 
     def test_exclude_without_selection(self):
-        assert resolve_write_fields(None, ["title"]) == ALL - {"title"}
+        assert resolve_write_fields(None, ["title"]) == all_tag_fields() - {
+            "title"
+        }
 
     def test_exclude_wins_over_selection(self):
         assert resolve_write_fields(["title", "artist"], ["title"]) == {
