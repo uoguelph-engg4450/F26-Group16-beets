@@ -1327,6 +1327,73 @@ class TestWrite(TestHelper):
         assert MediaFile(item.filepath).year == clean_year
 
 
+class TestWriteFields(TestHelper):
+    """Tests for the `fields` argument of `Item.write` and its callers."""
+
+    def _item_with_synced_file(self):
+        """Return an item whose file tags match its library values, then
+        change title, artist and year in the library only.
+        """
+        item = self.add_item_fixture(
+            title="old title", artist="old artist", year=2001
+        )
+        item.write()  # Make the file match the library before the change.
+        item.title = "new title"
+        item.artist = "new artist"
+        item.year = 2020
+        return item
+
+    def test_write_only_given_fields(self):
+        item = self._item_with_synced_file()
+
+        item.write(fields={"title"})
+
+        mediafile = MediaFile(item.filepath)
+        assert mediafile.title == "new title"
+        assert mediafile.artist == "old artist"
+        assert mediafile.year == 2001
+
+    def test_fields_none_writes_all_changed_fields(self):
+        item = self._item_with_synced_file()
+
+        item.write(fields=None)
+
+        mediafile = MediaFile(item.filepath)
+        assert mediafile.title == "new title"
+        assert mediafile.artist == "new artist"
+        assert mediafile.year == 2020
+
+    def test_tags_still_written_when_fields_given(self):
+        item = self._item_with_synced_file()
+
+        item.write(fields={"title"}, tags={"album": "tagged album"})
+
+        mediafile = MediaFile(item.filepath)
+        assert mediafile.title == "new title"
+        assert mediafile.album == "tagged album"
+        assert mediafile.artist == "old artist"
+
+    def test_try_write_passes_fields(self):
+        item = self._item_with_synced_file()
+
+        assert item.try_write(fields={"title"})
+
+        mediafile = MediaFile(item.filepath)
+        assert mediafile.title == "new title"
+        assert mediafile.artist == "old artist"
+
+    def test_try_sync_passes_fields(self):
+        item = self._item_with_synced_file()
+
+        item.try_sync(True, False, fields={"title"})
+
+        mediafile = MediaFile(item.filepath)
+        assert mediafile.title == "new title"
+        assert mediafile.artist == "old artist"
+        # The database is still stored in full.
+        assert self.lib.get_item(item.id).artist == "new artist"
+
+
 class TestItemRead(PytestItemHelper):
     def test_unreadable_raise_read_error(self, item_in_db):
         unreadable = _common.RSRC / "image-2x3.png"
