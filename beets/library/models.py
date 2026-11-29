@@ -1325,17 +1325,21 @@ def protected_fields() -> frozenset[str]:
     if not view.exists() or view.get() is None:
         return frozenset()
 
+    # Built at call time, so that tag fields added by plugins with
+    # `BeetsPlugin.add_media_field` are included.
+    tag_fields = set(MediaFile.fields()) & Item._media_fields
+
     protected = set()
     for name in view.as_str_seq():
-        if name not in Item._fields:
-            log.warning("write.exclude_fields: unknown field '{}'", name)
-        elif name not in Item._media_tag_fields:
+        if name in tag_fields:
+            protected.add(name)
+        elif name in Item._fields:
             log.warning(
                 "write.exclude_fields: field '{}' is not stored in music files",
                 name,
             )
         else:
-            protected.add(name)
+            log.warning("write.exclude_fields: unknown field '{}'", name)
     return frozenset(protected)
 
 
