@@ -980,6 +980,10 @@ class Item(LibModel):
         fields are written: only keys in `fields` are kept. Values passed
         through `tags` are always written, whether or not they appear in
         `fields`. With `None` (the default), all media fields are written.
+        An empty `fields`, or one whose names match no media field, writes
+        none of the item's own fields, but the file is still opened and
+        saved: only the values from `tags`, and any changes made by
+        listeners of the `write` plugin event, reach the file.
 
         Can raise either a `ReadError` or a `WriteError`.
         """
@@ -1333,9 +1337,14 @@ def protected_fields() -> frozenset[str]:
     """Return the item fields that must never be written to music files.
 
     The names come from the `write.exclude_fields` config option. A name
-    that is not an item field, or that is an item field not stored as a
-    tag in music files (see `Item._media_tag_fields`), is ignored with a
-    warning. A missing or empty option gives an empty set.
+    is protected when it is a tag field, that is, in both
+    `MediaFile.fields()` and `Item._media_fields`. This set is built on
+    each call, so fields that plugins add with
+    `BeetsPlugin.add_media_field` count too. A name that is not an item
+    field, or that is an item field not stored as a tag in music files,
+    is ignored with a warning. A missing or empty option gives an empty
+    set, and a `write` value that is not a section (such as `write: yes`)
+    is ignored with a warning.
     """
     section = beets.config["write"]
     if not section.exists():

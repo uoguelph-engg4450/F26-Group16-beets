@@ -1396,6 +1396,22 @@ class TestWriteFields(TestHelper):
         # The database is still stored in full.
         assert self.lib.get_item(item.id).artist == "new artist"
 
+    @pytest.mark.parametrize("fields", [set(), {"length"}])
+    def test_no_matching_fields_writes_only_tags(self, fields):
+        """With no media field selected, the file is still saved, but
+        only the values passed through `tags` are written.
+        """
+        item = self._item_with_synced_file()
+        item.mtime = 0
+
+        item.write(fields=fields, tags={"album": "tagged album"})
+
+        mediafile = MediaFile(item.filepath)
+        assert mediafile.title == "old title"
+        assert mediafile.artist == "old artist"
+        assert mediafile.album == "tagged album"
+        assert item.mtime == item.current_mtime()
+
 
 class TestItemRead(PytestItemHelper):
     def test_unreadable_raise_read_error(self, item_in_db):
