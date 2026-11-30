@@ -63,6 +63,20 @@ class TestWriteFieldOptions(IOMixin, TestHelper):
 
     NO_MATCH = "title:no-song-has-this-title"
 
+    @pytest.fixture
+    def customtag(self):
+        """Register a media field the way a plugin does, then remove it."""
+        BeetsPlugin().add_media_field(
+            "customtag",
+            mediafile.MediaField(
+                mediafile.MP3DescStorageStyle("customtag"),
+                mediafile.StorageStyle("customtag"),
+            ),
+        )
+        yield
+        delattr(mediafile.MediaFile, "customtag")
+        library.Item._media_fields.remove("customtag")
+
     def changed_item(self, fmt: str = "MP3") -> library.Item:
         item = self.add_item_fixture(format=fmt)
         item.read()
@@ -86,20 +100,6 @@ class TestWriteFieldOptions(IOMixin, TestHelper):
         item = self.changed_item()
         self.write()
         assert self.file_tags(item) == ("new title", "new artist", "new album")
-
-    @pytest.fixture
-    def customtag(self):
-        """Register a media field the way a plugin does, then remove it."""
-        BeetsPlugin().add_media_field(
-            "customtag",
-            mediafile.MediaField(
-                mediafile.MP3DescStorageStyle("customtag"),
-                mediafile.StorageStyle("customtag"),
-            ),
-        )
-        yield
-        delattr(mediafile.MediaFile, "customtag")
-        library.Item._media_fields.remove("customtag")
 
     def changed_customtag_item(self) -> library.Item:
         item = self.changed_item()
@@ -210,7 +210,7 @@ class TestWriteFieldOptions(IOMixin, TestHelper):
         item = self.changed_item()
         with caplog.at_level("WARNING", logger="beets"):
             self.write("-F", "title", "-F", name)
-        assert name in caplog.text
+        assert f"field '{name}' is not stored in music files" in caplog.text
         assert self.file_tags(item)[0] == "new title"
 
     # --- protected fields on the command line (UC5, UC8) ----------------------
@@ -221,13 +221,15 @@ class TestWriteFieldOptions(IOMixin, TestHelper):
         assert "new title" in out
         assert "new album" not in out
 
-    @pytest.mark.parametrize("args", [(), ("-e", "artist")])
-    def test_protected_field_not_written(self, args):
+    @pytest.mark.parametrize(
+        "args, artist_written", [((), True), (("-e", "artist"), False)]
+    )
+    def test_protected_field_not_written(self, args, artist_written):
         self.config["write"]["exclude_fields"] = ["album"]
         item = self.changed_item()
         self.write(*args)
-        assert self.file_tags(item)[0] == "new title"
-        assert self.file_tags(item)[2] == self.before[2]
+        artist = "new artist" if artist_written else self.before[1]
+        assert self.file_tags(item) == ("new title", artist, self.before[2])
 
     def test_protected_field_named_with_field_is_written(self):
         self.config["write"]["exclude_fields"] = ["album"]
