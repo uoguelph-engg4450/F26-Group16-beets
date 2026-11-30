@@ -23,7 +23,7 @@ from beets.library.models import filter_protected, protected_fields
 from beets.plugins import BeetsPlugin
 from beets.test import _common
 from beets.test._common import item
-from beets.test.helper import TestHelper
+from beets.test.helper import PluginMixin, TestHelper
 from beets.util import as_string, bytestring_path, normpath
 
 # Shortcut to path normalization.
@@ -1415,6 +1415,141 @@ class TestItemRead(PytestItemHelper):
         message = str(exc_info.value)
         assert "super:" not in message
         assert str(exc_info.value.reason) in message
+
+
+class TestWriteProtection(TestHelper):
+    """Tests for `write.exclude_fields` applied inside `Item.write`."""
+
+    def _item_with_synced_file(self):
+        """Return an item whose file matches the library, then change
+        album and title in the library only. Protection is configured
+        afterwards by each test.
+        """
+        item = self.add_item_fixture(title="old title", album="old album")
+        item.write()
+        item.title = "new title"
+        item.album = "new album"
+        item.store()
+        return item
+
+    def test_protected_field_not_written(self):
+        item = self._item_with_synced_file()
+        self.config["write"]["exclude_fields"] = ["album"]
+
+        item.write()
+
+        mediafile = MediaFile(item.filepath)
+        assert mediafile.title == "new title"
+        assert mediafile.album == "old album"
+
+    def test_allow_protected_writes_it(self):
+        item = self._item_with_synced_file()
+        self.config["write"]["exclude_fields"] = ["album"]
+
+        item.write(allow_protected={"album"})
+
+        assert MediaFile(item.filepath).album == "new album"
+
+    def test_explicit_tags_are_still_written(self):
+        item = self._item_with_synced_file()
+        self.config["write"]["exclude_fields"] = ["album"]
+
+        item.write(tags={"album": "tagged album"})
+
+        assert MediaFile(item.filepath).album == "tagged album"
+
+    def test_unknown_name_does_not_warn_per_write(
+        self, caplog: pytest.LogCaptureFixture
+    ):
+        item = self._item_with_synced_file()
+        self.config["write"]["exclude_fields"] = ["bogus"]
+
+        with caplog.at_level("WARNING", logger="beets"):
+            item.write()
+
+        assert [r for r in caplog.records if r.levelname == "WARNING"] == []
+        assert MediaFile(item.filepath).album == "new album"
+
+    def test_try_sync_passes_allow_protected(self):
+        item = self._item_with_synced_file()
+        self.config["write"]["exclude_fields"] = ["album"]
+
+        item.try_sync(True, False, allow_protected={"album"})
+
+        assert MediaFile(item.filepath).album == "new album"
+
+    def test_album_try_sync_respects_protection(self):
+        item = self._item_with_synced_file()
+        album = self.lib.add_album([item])
+        self.config["write"]["exclude_fields"] = ["album"]
+        album.album = "album level"
+
+        album.try_sync(True, False)
+
+        mediafile = MediaFile(item.filepath)
+        assert mediafile.album == "old album"
+        assert mediafile.title == "new title"
+        assert self.lib.get_item(item.id).album == "album level"
+
+    def test_modify_does_not_write_protected_field(self):
+        item = self._item_with_synced_file()
+        self.config["write"]["exclude_fields"] = ["album"]
+
+        self.run_command("modify", "-y", "-M", "album=x", "title=y")
+
+        mediafile = MediaFile(item.filepath)
+        assert mediafile.title == "y"
+        assert mediafile.album == "old album"
+        assert self.lib.get_item(item.id).album == "x"
+
+
+class TestWriteProtectionZero(PluginMixin, TestHelper):
+    """The zero plugin must not add fields left out of a write."""
+
+    plugin = "zero"
+    preload_plugin = False
+
+    def _item_with_comment(self):
+        item = self.add_item_fixture(title="old title", comments="keep me")
+        item.write()
+        item.title = "new title"
+        item.store()
+        return item
+
+    def test_zero_does_not_clear_unselected_field(self):
+        item = self._item_with_comment()
+        with self.configure_plugin({"fields": ["comments"]}):
+            item.write(fields={"title"})
+
+        mediafile = MediaFile(item.filepath)
+        assert mediafile.title == "new title"
+        assert mediafile.comments == "keep me"
+
+    def test_write_command_field_keeps_comment(self):
+        item = self._item_with_comment()
+        with self.configure_plugin({"fields": ["comments"]}):
+            self.run_command("write", "-F", "title")
+
+        mediafile = MediaFile(item.filepath)
+        assert mediafile.title == "new title"
+        assert mediafile.comments == "keep me"
+
+    def test_zero_cannot_clear_protected_field(self):
+        item = self._item_with_comment()
+        self.config["write"]["exclude_fields"] = ["comments"]
+        with self.configure_plugin({"fields": ["comments"]}):
+            item.write()
+
+        mediafile = MediaFile(item.filepath)
+        assert mediafile.title == "new title"
+        assert mediafile.comments == "keep me"
+
+    def test_zero_still_works_without_restriction(self):
+        item = self._item_with_comment()
+        with self.configure_plugin({"fields": ["comments"]}):
+            item.write()
+
+        assert MediaFile(item.filepath).comments is None
 
 
 class TestItemReadGenre(TestHelper):
