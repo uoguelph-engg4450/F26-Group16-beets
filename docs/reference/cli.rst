@@ -390,7 +390,7 @@ write
 
 ::
 
-    beet write [-pf] [QUERY]
+    beet write [-pf] [-F FIELD] [-e FIELD] [QUERY]
 
 Write metadata from the database into files' tags.
 
@@ -408,6 +408,35 @@ The ``-p`` option previews metadata changes without actually applying them.
 The ``-f`` option forces a write to the file, even if the file tags match the
 database. This is useful for making sure that enabled plugins that run on write
 (e.g., the Scrub and Zero plugins) are run on the file.
+
+The ``-F`` (``--field``) option writes only the named fields. Repeat the
+option to select more than one field. For example::
+
+    beet write -F title -F artist album:Discovery
+
+The ``-e`` (``--exclude-field``) option excludes a field from writing. It can
+also be repeated::
+
+    beet write -e genres -e comments album:Discovery
+
+If both options are used, exclusions take precedence over selections. Without
+``-F``, fields in :ref:`write-exclude-fields` are also excluded. Explicitly
+selecting a protected field with ``-F`` overrides that protection for this run,
+unless the field is also named with ``-e``.
+
+Combine these options with ``-p`` to preview changes without writing tags::
+
+    beet write -p -F title album:Discovery
+
+Use ``beet fields`` to look up field names. Unknown command-line field names
+cause an error before writing. Known fields not stored as music tags (such as
+``length``) produce a warning and are ignored. If no writable fields remain,
+the command reports an error.
+
+Selective writing controls which library fields are sent to the tag writer;
+fields that share an underlying file-format tag and plugins that modify tags
+may affect the final result. Preview output describes the selected library
+changes, not every possible plugin side effect.
 
 .. _stats-cmd:
 

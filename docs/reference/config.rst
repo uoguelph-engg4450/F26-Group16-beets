@@ -87,6 +87,36 @@ should be created before applying any pending schema migrations after a beets
 upgrade. The backup is only made when there are actually migrations to run.
 Defaults to ``yes``.
 
+.. _write-exclude-fields:
+
+write.exclude_fields
+~~~~~~~~~~~~~~~~~~~~
+
+A list of fields excluded by default when using :ref:`write-cmd`. The default
+is an empty list. For example, add the following top-level section to your
+configuration::
+
+    write:
+        exclude_fields:
+            - genres
+            - comments
+
+An ordinary ``beet write`` excludes these fields. Explicitly selecting a
+protected field with ``-F`` allows that field to be written for one run::
+
+    beet write -F genres album:Discovery
+
+The configuration is not changed by this override. An explicit ``-e`` still
+takes precedence. Unknown field names and known non-tag fields in the list
+are ignored with a warning.
+
+This setting applies to ``beet write`` only; it does not protect fields when
+other commands, such as import, modify, mbsync or edit, write tags directly.
+It is separate from ``import.write``. It also does not prevent changes to the
+library database. A later ``beet update`` can copy the older file values back
+into the library; use its field exclusion option if needed. Plugins and
+fields sharing an underlying file-format tag may affect the final file tags.
+
 .. _plugins-config:
 
 plugins

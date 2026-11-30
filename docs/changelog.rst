@@ -9,9 +9,13 @@ below!
 Unreleased
 ----------
 
-..
-    New features
-    ~~~~~~~~~~~~
+New features
+~~~~~~~~~~~~
+
+- :ref:`write-cmd`: Add repeatable ``-F`` (``--field``) and ``-e``
+  (``--exclude-field``) options for selective tag writing, including previews.
+  Add ``write.exclude_fields`` to exclude fields from ordinary ``beet write``
+  operations, with an explicit selection override. :bug:`3720`
 
 Bug fixes
 ~~~~~~~~~
