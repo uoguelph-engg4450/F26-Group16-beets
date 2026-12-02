@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import mediafile
 import pytest
 from mediafile import MediaFile, UnreadableFileError
 
@@ -18,6 +19,8 @@ import beets.dbcore.query
 import beets.library
 from beets import config, plugins, util
 from beets.library import Album
+from beets.library.models import filter_protected, protected_fields
+from beets.plugins import BeetsPlugin
 from beets.test import _common
 from beets.test._common import item
 from beets.test.helper import TestHelper
@@ -1327,6 +1330,89 @@ class TestWrite(TestHelper):
         assert MediaFile(item.filepath).year == clean_year
 
 
+class TestWriteFields(TestHelper):
+    """Tests for the `fields` argument of `Item.write` and its callers."""
+
+    def _item_with_synced_file(self):
+        """Return an item whose file tags match its library values, then
+        change title, artist and year in the library only.
+        """
+        item = self.add_item_fixture(
+            title="old title", artist="old artist", year=2001
+        )
+        item.write()  # Make the file match the library before the change.
+        item.title = "new title"
+        item.artist = "new artist"
+        item.year = 2020
+        return item
+
+    def test_write_only_given_fields(self):
+        item = self._item_with_synced_file()
+
+        item.write(fields={"title"})
+
+        mediafile = MediaFile(item.filepath)
+        assert mediafile.title == "new title"
+        assert mediafile.artist == "old artist"
+        assert mediafile.year == 2001
+
+    def test_fields_none_writes_all_changed_fields(self):
+        item = self._item_with_synced_file()
+
+        item.write(fields=None)
+
+        mediafile = MediaFile(item.filepath)
+        assert mediafile.title == "new title"
+        assert mediafile.artist == "new artist"
+        assert mediafile.year == 2020
+
+    def test_tags_still_written_when_fields_given(self):
+        item = self._item_with_synced_file()
+
+        item.write(fields={"title"}, tags={"album": "tagged album"})
+
+        mediafile = MediaFile(item.filepath)
+        assert mediafile.title == "new title"
+        assert mediafile.album == "tagged album"
+        assert mediafile.artist == "old artist"
+
+    def test_try_write_passes_fields(self):
+        item = self._item_with_synced_file()
+
+        assert item.try_write(fields={"title"})
+
+        mediafile = MediaFile(item.filepath)
+        assert mediafile.title == "new title"
+        assert mediafile.artist == "old artist"
+
+    def test_try_sync_passes_fields(self):
+        item = self._item_with_synced_file()
+
+        item.try_sync(True, False, fields={"title"})
+
+        mediafile = MediaFile(item.filepath)
+        assert mediafile.title == "new title"
+        assert mediafile.artist == "old artist"
+        # The database is still stored in full.
+        assert self.lib.get_item(item.id).artist == "new artist"
+
+    @pytest.mark.parametrize("fields", [set(), {"length"}])
+    def test_no_matching_fields_writes_only_tags(self, fields):
+        """With no media field selected, the file is still saved, but
+        only the values passed through `tags` are written.
+        """
+        item = self._item_with_synced_file()
+        item.mtime = 0
+
+        item.write(fields=fields, tags={"album": "tagged album"})
+
+        mediafile = MediaFile(item.filepath)
+        assert mediafile.title == "old title"
+        assert mediafile.artist == "old artist"
+        assert mediafile.album == "tagged album"
+        assert item.mtime == item.current_mtime()
+
+
 class TestItemRead(PytestItemHelper):
     def test_unreadable_raise_read_error(self, item_in_db):
         unreadable = _common.RSRC / "image-2x3.png"
@@ -1411,3 +1497,83 @@ class TestParseQuery:
     def test_parse_bytes(self):
         with pytest.raises(AssertionError):
             beets.library.parse_query_string(b"query", None)
+
+
+class TestProtectedFields(TestHelper):
+    """Tests for `protected_fields` and `filter_protected`."""
+
+    def test_default_config_is_empty(self, caplog: pytest.LogCaptureFixture):
+        with caplog.at_level("WARNING", logger="beets"):
+            assert protected_fields() == frozenset()
+        assert caplog.text == ""
+
+    def test_empty_list(self, caplog: pytest.LogCaptureFixture):
+        self.config["write"]["exclude_fields"] = []
+        with caplog.at_level("WARNING", logger="beets"):
+            assert protected_fields() == frozenset()
+        assert caplog.text == ""
+
+    def test_missing_option(self, caplog: pytest.LogCaptureFixture):
+        self.config.clear()
+        with caplog.at_level("WARNING", logger="beets"):
+            assert protected_fields() == frozenset()
+        assert caplog.text == ""
+
+    @pytest.mark.parametrize("value", [True, "yes"])
+    def test_write_not_a_section_warns_and_is_ignored(
+        self, value, caplog: pytest.LogCaptureFixture
+    ):
+        self.config["write"] = value
+        with caplog.at_level("WARNING", logger="beets"):
+            assert protected_fields() == frozenset()
+        assert "write: expected a section with exclude_fields" in caplog.text
+
+    def test_valid_field_is_protected(self):
+        self.config["write"]["exclude_fields"] = ["genres"]
+        assert protected_fields() == frozenset({"genres"})
+        assert filter_protected({"title", "genres"}) == {"title"}
+
+    def test_unknown_field_warns_and_is_ignored(
+        self, caplog: pytest.LogCaptureFixture
+    ):
+        self.config["write"]["exclude_fields"] = ["genre", "genres"]
+        with caplog.at_level("WARNING", logger="beets"):
+            assert protected_fields() == frozenset({"genres"})
+        assert "write.exclude_fields: unknown field 'genre'" in caplog.text
+
+    @pytest.mark.parametrize("name", ["length", "added"])
+    def test_non_tag_field_warns_and_is_ignored(
+        self, name, caplog: pytest.LogCaptureFixture
+    ):
+        self.config["write"]["exclude_fields"] = [name, "genres"]
+        with caplog.at_level("WARNING", logger="beets"):
+            assert protected_fields() == frozenset({"genres"})
+        assert f"field '{name}' is not stored in music files" in caplog.text
+
+    def test_plugin_media_field_is_protected(
+        self, caplog: pytest.LogCaptureFixture
+    ):
+        field = mediafile.MediaField(
+            mediafile.MP3DescStorageStyle("customtag"),
+            mediafile.StorageStyle("customtag"),
+        )
+        BeetsPlugin().add_media_field("customtag", field)
+        try:
+            self.config["write"]["exclude_fields"] = ["customtag"]
+            with caplog.at_level("WARNING", logger="beets"):
+                assert protected_fields() == frozenset({"customtag"})
+            assert caplog.text == ""
+        finally:
+            delattr(mediafile.MediaFile, "customtag")
+            beets.library.Item._media_fields.remove("customtag")
+
+    def test_allow_keeps_protected_field(self):
+        self.config["write"]["exclude_fields"] = ["genres", "lyrics"]
+        assert filter_protected(
+            {"title", "genres", "lyrics"}, allow=["genres"]
+        ) == {"title", "genres"}
+
+    def test_no_protected_fields_returns_input_unchanged(self):
+        self.config["write"]["exclude_fields"] = []
+        names = {"title", "artist", "genres"}
+        assert filter_protected(names) == names

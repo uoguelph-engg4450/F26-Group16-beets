@@ -32,7 +32,14 @@ from .fields import TYPE_BY_FIELD
 from .queries import parse_query_string
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator, KeysView, Mapping
+    from collections.abc import (
+        Callable,
+        Collection,
+        Iterable,
+        Iterator,
+        KeysView,
+        Mapping,
+    )
 
     from beets.dbcore import Results, types
     from beets.dbcore.query import FieldQuery, FieldQueryType
@@ -952,6 +959,8 @@ class Item(LibModel):
         path: bytes | None = None,
         tags: Mapping[str, Any] | None = None,
         id3v23: bool | None = None,
+        *,
+        fields: Collection[str] | None = None,
     ) -> None:
         """Write the item's metadata to a media file.
 
@@ -966,6 +975,15 @@ class Item(LibModel):
 
         `id3v23` will override the global `id3v23` config option if it is
         set to something other than `None`.
+
+        `fields`, if given, restricts which of the item's own media
+        fields are written: only keys in `fields` are kept. Values passed
+        through `tags` are always written, whether or not they appear in
+        `fields`. With `None` (the default), all media fields are written.
+        An empty `fields`, or one whose names match no media field, writes
+        none of the item's own fields, but the file is still opened and
+        saved: only the values from `tags`, and any changes made by
+        listeners of the `write` plugin event, reach the file.
 
         Can raise either a `ReadError` or a `WriteError`.
         """
@@ -982,6 +1000,8 @@ class Item(LibModel):
         item_tags = {
             k: v for k, v in item_tags.items() if k in self._media_fields
         }  # Only write media fields.
+        if fields is not None:
+            item_tags = {k: v for k, v in item_tags.items() if k in fields}
         if tags is not None:
             item_tags.update(tags)
         plugins.send("write", item=self, path=path, tags=item_tags)
@@ -1009,21 +1029,30 @@ class Item(LibModel):
         path: bytes | None = None,
         tags: Mapping[str, Any] | None = None,
         id3v23: bool | None = None,
+        *,
+        fields: Collection[str] | None = None,
     ) -> bool:
         """Call `write()` but catch and log `FileOperationError`
         exceptions.
 
+        `fields` is passed to `write()` unchanged; see there.
+
         Return `False` an exception was caught and `True` otherwise.
         """
         try:
-            self.write(path=path, tags=tags, id3v23=id3v23)
+            self.write(path=path, tags=tags, id3v23=id3v23, fields=fields)
             return True
         except FileOperationError as exc:
             log.error("{}", exc)
             return False
 
     def try_sync(
-        self, write: bool, move: bool, with_album: bool = True
+        self,
+        write: bool,
+        move: bool,
+        with_album: bool = True,
+        *,
+        fields: Collection[str] | None = None,
     ) -> None:
         """Synchronize the item with the database and, possibly, update its
         tags on disk and its path (by moving the file).
@@ -1033,11 +1062,15 @@ class Item(LibModel):
         latter case, files are *only* moved when they are inside their
         library's directory (if any).
 
+        `fields` restricts which tags are written when `write` is true; it
+        is passed to :meth:`write` unchanged. The database is always
+        stored in full, whatever `fields` is.
+
         Similar to calling :meth:`write`, :meth:`move`, and :meth:`store`
         (conditionally).
         """
         if write:
-            self.try_write()
+            self.try_write(fields=fields)
         if move:
             # Check whether this file is inside the library directory.
             if self._db and self._db.directory in util.ancestry(self.path):
@@ -1298,6 +1331,66 @@ class Item(LibModel):
             return lib_path_bytes
 
         return normpath(os.path.join(basedir, lib_path_bytes))
+
+
+def protected_fields() -> frozenset[str]:
+    """Return the item fields that must never be written to music files.
+
+    The names come from the `write.exclude_fields` config option. A name
+    is protected when it is a tag field, that is, in both
+    `MediaFile.fields()` and `Item._media_fields`. This set is built on
+    each call, so fields that plugins add with
+    `BeetsPlugin.add_media_field` count too. A name that is not an item
+    field, or that is an item field not stored as a tag in music files,
+    is ignored with a warning. A missing or empty option gives an empty
+    set, and a `write` value that is not a section (such as `write: yes`)
+    is ignored with a warning.
+    """
+    section = beets.config["write"]
+    if not section.exists():
+        return frozenset()
+    if not isinstance(section.get(), dict):
+        # For example `write: yes` at the top level, which is easy to
+        # confuse with `import.write`.
+        log.warning(
+            "write: expected a section with exclude_fields, got {!r};"
+            " ignoring it (did you mean import.write?)",
+            section.get(),
+        )
+        return frozenset()
+
+    view = section["exclude_fields"]
+    if not view.exists() or view.get() is None:
+        return frozenset()
+
+    # Built at call time, so that tag fields added by plugins with
+    # `BeetsPlugin.add_media_field` are included.
+    tag_fields = set(MediaFile.fields()) & Item._media_fields
+
+    protected = set()
+    for name in view.as_str_seq():
+        if name in tag_fields:
+            protected.add(name)
+        elif name in Item._fields:
+            log.warning(
+                "write.exclude_fields: field '{}' is not stored in music files",
+                name,
+            )
+        else:
+            log.warning("write.exclude_fields: unknown field '{}'", name)
+    return frozenset(protected)
+
+
+def filter_protected(
+    names: Iterable[str], allow: Iterable[str] = ()
+) -> set[str]:
+    """Return `names` without the protected fields.
+
+    A protected field that is also in `allow` is kept, so that a field
+    the user asked for explicitly can still be written.
+    """
+    blocked = protected_fields() - set(allow)
+    return set(names) - blocked
 
 
 def _int_arg(s: str) -> int:

@@ -1,3 +1,8 @@
+.. note::
+
+    **ENGG 4450 Group 16:** the instructions for installing, running and testing
+    our final version are in ``README.md`` in this repository.
+
 .. image:: https://img.shields.io/pypi/v/beets.svg
     :target: https://pypi.python.org/pypi/beets
 
